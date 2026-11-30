@@ -493,3 +493,45 @@ fn synthetic_video_is_finalized_and_decodable() {
             > 10
     );
 }
+#[test]
+fn monitor_reconnect_replaces_a_silent_connection() {
+    // A monitor that reboots or loses its cable leaves its old connection open
+    // and silent; its new connection must take over instead of waiting forever.
+    let (_temp, root) = root();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let c = SourceConfig {
+        mode: Source::TcpListen,
+        port,
+        hl7: false,
+        ..Default::default()
+    };
+    let s = root.create("Bench", "Monitor reconnect", false).unwrap();
+    let mut rec = Recorder::start(&root, s, c).unwrap();
+    let mut record = vec![0; pigpal::waveline::RECORD_LEN];
+    record[..4].copy_from_slice(&pigpal::waveline::MAGIC);
+    let len = record.len() as u32;
+    record[4..8].copy_from_slice(&len.to_le_bytes());
+    let mut stale = connect(port);
+    stale.write_all(&record).unwrap();
+    wait(&mut rec, |r| r.binary_records == 1);
+    let mut fresh = connect(port);
+    fresh.write_all(&record).unwrap();
+    fresh.write_all(&record).unwrap();
+    wait(&mut rec, |r| r.binary_records == 3);
+    assert!(rec.events.iter().any(|e| e.kind == "status"
+        && e.data["detail"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("Monitor reconnected"))));
+    let mut expected = record.clone();
+    expected.extend(&record);
+    expected.extend(&record);
+    assert_eq!(
+        fs::read(rec.journal.dir.join("wire.bin")).unwrap(),
+        expected
+    );
+    drop(stale);
+    drop(fresh);
+    rec.stop(&root, false).unwrap();
+}

@@ -160,13 +160,56 @@ pub fn start(c: SourceConfig) -> Result<Worker> {
     });
     Ok(Worker { stop, rx, join })
 }
+fn peer_allowed(c: &SourceConfig, peer: &SocketAddr) -> Result<bool> {
+    Ok(c.allow_any_peer || peer.ip() == c.host.parse::<IpAddr>()?)
+}
+/// A monitor that reboots or loses its cable never closes its old connection, so
+/// the old socket just goes quiet. While idle, look for a newer connection from
+/// the configured monitor and hand it back so capture switches to it.
+fn newer_connection(
+    listener: Option<&TcpListener>,
+    c: &SourceConfig,
+    tx: &SyncSender<Input>,
+    stop: &AtomicBool,
+) -> Result<Option<(TcpStream, SocketAddr)>> {
+    let Some(listener) = listener else {
+        return Ok(None);
+    };
+    loop {
+        match listener.accept() {
+            Ok((stream, peer)) if peer_allowed(c, &peer)? => return Ok(Some((stream, peer))),
+            Ok((_, peer)) => {
+                emit(
+                    tx,
+                    stop,
+                    Input::Status(format!("Rejected unconfigured peer {peer}")),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            // A handshake aborted by a rebooting monitor, or a full fd table, must
+            // not end the listener; report it and try again on the next pass.
+            Err(e) => {
+                emit(tx, stop, Input::Status(format!("Accept failed: {e}")));
+                thread::sleep(Duration::from_millis(500));
+                return Ok(None);
+            }
+        }
+    }
+}
+/// Reads one connection until it closes, the capture stops, or (listener mode)
+/// a newer connection from the monitor arrives, which is returned to the caller.
 fn read_stream(
     mut stream: impl Read + Write,
     peer: String,
     c: &SourceConfig,
     tx: &SyncSender<Input>,
     stop: &AtomicBool,
-) -> Result<()> {
+    listener: Option<&TcpListener>,
+) -> Result<Option<(TcpStream, SocketAddr)>> {
+    let mut replacement = None;
+    // Only consider a newer connection once this one has been quiet for longer
+    // than the monitor's normal one-second gap between records.
+    let mut last_rx = Instant::now();
     let connection = crate::store::id();
     emit(
         tx,
@@ -182,6 +225,7 @@ fn read_stream(
             Ok(0) => break,
             Ok(n) => {
                 let received_at = Instant::now();
+                last_rx = received_at;
                 let received_utc = crate::store::utc();
                 let (reply_tx, reply_rx) = mpsc::sync_channel(1);
                 if !emit(
@@ -225,12 +269,30 @@ fn read_stream(
                 if matches!(
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
+                ) =>
+            {
+                let quiet = last_rx.elapsed().as_secs_f64() > crate::waveline::STALE_AFTER_S;
+                if let Some((next, next_peer)) = quiet
+                    .then(|| newer_connection(listener, c, tx, stop))
+                    .transpose()?
+                    .flatten()
+                {
+                    emit(
+                        tx,
+                        stop,
+                        Input::Status(format!(
+                            "Monitor reconnected from {next_peer}; closing silent connection from {peer}"
+                        )),
+                    );
+                    replacement = Some((next, next_peer));
+                    break;
+                }
+            }
             Err(e) => return Err(e.into()),
         }
     }
     emit(tx, stop, Input::Disconnected { connection });
-    Ok(())
+    Ok(replacement)
 }
 fn run(c: &SourceConfig, tx: &SyncSender<Input>, stop: &AtomicBool) -> Result<()> {
     match c.mode {
@@ -283,7 +345,7 @@ fn run(c: &SourceConfig, tx: &SyncSender<Input>, stop: &AtomicBool) -> Result<()
             let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
             stream.set_read_timeout(Some(Duration::from_millis(200)))?;
             stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-            read_stream(stream, addr.to_string(), c, tx, stop)?;
+            read_stream(stream, addr.to_string(), c, tx, stop, None)?;
         }
         Source::TcpListen => {
             let listener = TcpListener::bind(SocketAddr::new(c.bind.parse()?, c.port))?;
@@ -296,27 +358,28 @@ fn run(c: &SourceConfig, tx: &SyncSender<Input>, stop: &AtomicBool) -> Result<()
                     c.bind, c.port
                 )),
             );
+            let mut pending = None;
             while !stop.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((stream, peer)) => {
-                        if !c.allow_any_peer && peer.ip() != c.host.parse::<IpAddr>()? {
-                            emit(
-                                tx,
-                                stop,
-                                Input::Status(format!("Rejected unconfigured peer {peer}")),
-                            );
+                let (stream, peer) = match pending.take() {
+                    Some(next) => next,
+                    None => match newer_connection(Some(&listener), c, tx, stop)? {
+                        Some(next) => next,
+                        None => {
+                            thread::sleep(Duration::from_millis(100));
                             continue;
                         }
-                        stream.set_read_timeout(Some(Duration::from_millis(200)))?;
-                        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-                        if let Err(e) = read_stream(stream, peer.to_string(), c, tx, stop) {
-                            emit(tx, stop, Input::Status(format!("Connection ended: {e}")));
-                        }
+                    },
+                };
+                // Accepted sockets can inherit the listener's non-blocking mode on
+                // some platforms; reads must block with a timeout instead.
+                stream.set_nonblocking(false)?;
+                stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+                stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+                match read_stream(stream, peer.to_string(), c, tx, stop, Some(&listener)) {
+                    Ok(next) => pending = next,
+                    Err(e) => {
+                        emit(tx, stop, Input::Status(format!("Connection ended: {e}")));
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(100))
-                    }
-                    Err(e) => return Err(e.into()),
                 }
             }
         }
@@ -364,7 +427,7 @@ fn run(c: &SourceConfig, tx: &SyncSender<Input>, stop: &AtomicBool) -> Result<()
             let port = serialport::new(&c.serial_port, c.baud)
                 .timeout(Duration::from_millis(200))
                 .open()?;
-            read_stream(port, c.serial_port.clone(), c, tx, stop)?;
+            read_stream(port, c.serial_port.clone(), c, tx, stop, None)?;
         }
     }
     Ok(())
