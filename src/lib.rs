@@ -7,6 +7,7 @@ pub mod protocol;
 pub mod recorder;
 pub mod replay;
 mod replay_ui;
+pub mod rhythm;
 pub mod store;
 mod theme;
 pub mod transport;

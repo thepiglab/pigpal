@@ -80,6 +80,49 @@ cargo run --release --locked -- --inspect-replay /path/to/session --replay-at '2
 
 Use `--data-dir` to open a separate workspace containing session copies. The headless inspector reports the selected raw record, timestamp basis, and gap state without opening the workspace for writing.
 
+## Rhythm watch (experimental)
+
+During a Waveline recording, a **Rhythm** strip above the monitor watches for cardiac
+emergencies. It runs in **shadow mode**: findings are shown and written to the
+timeline and journal, but nothing is sounded. It is not validated on pigs, so rely
+on the monitor's own alarms.
+
+| Finding | Level | Rule |
+|---|---|---|
+| No heartbeat detected | Alarm | Monitor heart rate reads 0/1 for 5 s with the ECG lead on, after it had counted beats on that lead (15 s settling after a lead is attached). |
+| Possible VT/VF | Alarm | ecgnet VT/VF tree model, 30-s smoothed score at or above 65%. |
+| Arterial pulse lost | Watch, then Alarm after 45 s | P1 waveform flat (range under 5 counts) for 10 s, once the line has shown a pulse for 30 s. Blood draws and flushes also cause this. |
+| VT/VF risk rising | Watch | Same model, "onset within 2 minutes" score at or above 60%. |
+| Very fast heart rate | Watch | Monitor heart rate at or above 180 bpm for 10 s. |
+| ECG lead off | Watch | ECG state byte 127. Rhythm checks pause. |
+
+A finding clears after its condition has been absent for 15 s. **Acknowledge** quiets
+the strip until a new or worse finding appears; the acknowledgement is journaled.
+
+**How the model is fed.** The model was trained on human ECG at 250 Hz in mV. The
+Waveline sends about 75 raw samples per second (72 bytes per record, about 0.96 s
+apart) with no mV calibration. Pig Pal joins the blocks, treats repeated blocks and
+receipt gaps as missing, resamples to 250 Hz (Lanczos) and assumes
+0.01 mV per count around a baseline of 128. Each 10-s window is scored; the scores go
+to the journal as `rhythm_window` events.
+
+**Thresholds.** The model's human thresholds (about 0.2 false alarms per hour) fired on
+stable pig ECG, so Pig Pal raises them to 65% (now) and 60% (within 2 min). They come
+from one recording (pig 6): its stable two hours peaked at 63% and 52%, and its
+terminal event held 86–96%. Treat them as provisional.
+
+Check any saved session offline:
+
+```sh
+cargo run --release --locked -- --rhythm-replay /path/to/session
+```
+
+It prints every finding with its start and duration, findings per hour, and every
+window score. On pig 6 it raises no VT/VF or no-heartbeat finding in the stable two hours. It
+shows two short arterial-pulse watches (34 s and 48 s, likely blood draws), then
+fast rate, VT/VF risk, VT/VF, pulse loss and no heartbeat across the terminal event,
+and finally lead off.
+
 ## Storage and recovery
 
 Use **Open data folder** for the exact location. Default paths come from the OS application-data convention (macOS Application Support, Windows LocalAppData, Linux XDG data). `--data-dir /absolute/path` selects a separate workspace.

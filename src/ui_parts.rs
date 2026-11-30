@@ -375,11 +375,10 @@ pub(super) fn connection_strip(
     };
     let source = rec.source();
     let mut stats: Vec<(String, String)> = Vec::new();
-    if matches!(source.mode, Source::TcpListen | Source::Udp) {
-        stats.push((
-            "Listening".into(),
-            format!("{}:{}", source.bind, source.port),
-        ));
+    let listening = matches!(source.mode, Source::TcpListen | Source::Udp)
+        .then(|| format!("{}:{}", source.bind, source.port));
+    if let Some(address) = &listening {
+        stats.push(("Listening".into(), address.clone()));
     }
     stats.push(("Received".into(), format_bytes(rec.bytes)));
     stats.push(if rec.binary_records > 0 || !source.hl7 {
@@ -403,7 +402,30 @@ pub(super) fn connection_strip(
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             child.spacing_mut().item_spacing.x = 0.0;
-            chip(&mut child, state, color).on_hover_text(&rec.status);
+            // Narrow windows: the listening address moves into the chip's hover
+            // so the stats and the copy button never overlap.
+            let width_of = |stats: &[(String, String)]| -> f32 {
+                stats
+                    .iter()
+                    .map(|(l, v)| {
+                        child.fonts(|f| {
+                            f.layout_no_wrap(l.clone(), font(12.0), muted()).size().x
+                                + f.layout_no_wrap(v.clone(), bold(13.0), text()).size().x
+                        }) + 26.0
+                    })
+                    .sum()
+            };
+            let button = if rec.binary_records > 0 { 124.0 } else { 0.0 };
+            let mut hover = rec.status.clone();
+            if listening.is_some() && 130.0 + width_of(&stats) + button > rect.width() {
+                stats.remove(0);
+                hover = format!(
+                    "{}\nListening on {}",
+                    rec.status,
+                    listening.as_deref().unwrap_or("")
+                );
+            }
+            chip(&mut child, state, color).on_hover_text(hover);
             let painter = child.painter().clone();
             let mut x = child.cursor().left() + 20.0;
             let label_font = font(12.0);
@@ -436,13 +458,22 @@ pub(super) fn connection_strip(
                     .join("waveline_live.csv")
                     .display()
                     .to_string();
+                // The labelled button needs about 120 points; with less room
+                // after the stats, fall back to an icon so nothing overlaps.
+                let room = rect.right() - (x - 10.0);
                 child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if Btn::ghost("Copy CSV path")
-                        .size(Size::Sm)
-                        .show(ui)
-                        .on_hover_text(&path)
-                        .clicked()
-                    {
+                    let clicked = if room >= 124.0 {
+                        Btn::ghost("Copy CSV path")
+                            .size(Size::Sm)
+                            .show(ui)
+                            .on_hover_text(&path)
+                            .clicked()
+                    } else if room >= 36.0 {
+                        icon_button(ui, Icon::Export, &format!("Copy CSV path\n{path}")).clicked()
+                    } else {
+                        false
+                    };
+                    if clicked {
                         *copy = Some(path.clone());
                     }
                 });
@@ -455,6 +486,113 @@ pub(super) fn connection_strip(
         ui.add_space(6.0);
         ui.label(muted_text(&rec.status, 12.0));
     }
+}
+
+/// Rhythm watch summary above the Waveline view. Returns true when the user
+/// acknowledges the current findings. Shadow mode: nothing here is sounded.
+pub(super) fn rhythm_strip(
+    ui: &mut egui::Ui,
+    status: &crate::rhythm::Status,
+    now: f64,
+    acknowledged: bool,
+) -> bool {
+    use crate::rhythm::Level;
+    let lead = status.findings.first();
+    let starting = lead.is_none() && status.warmup_left_s.is_some();
+    let (tone, level_label) = match status.level {
+        Level::Alarm => (danger(), "Alarm"),
+        Level::Watch => (warn(), "Watch"),
+        Level::Ok if starting => (muted(), "Starting"),
+        Level::Ok => (live(), "OK"),
+    };
+    let emphasize = status.level != Level::Ok && !acknowledged;
+    let mut frame = card().inner_margin(Margin::symmetric(16, 14));
+    if emphasize {
+        let fill = match status.level {
+            Level::Alarm => danger_soft(),
+            _ => warn().gamma_multiply(0.10),
+        };
+        frame = frame
+            .fill(fill)
+            .stroke(Stroke::new(1.0, tone.gamma_multiply(0.7)));
+    }
+    let title = match lead {
+        Some(f) => f.condition.title().to_string(),
+        None if starting => "Rhythm watch starting".into(),
+        None => "No rhythm concerns".into(),
+    };
+    let score = if let Some(left) = status.warmup_left_s {
+        format!("VT/VF score in {}", format_duration(left.max(1.0)))
+    } else if status.model_paused {
+        "VT/VF score paused: not enough ECG signal".into()
+    } else {
+        format!(
+            "VT/VF score {:.0}%  ·  alarm at {:.0}%",
+            status.smoothed_now.unwrap_or(0.0) * 100.0,
+            status.threshold_now * 100.0
+        )
+    };
+    let mut ack = false;
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+        ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+            chip(ui, level_label, tone);
+            ui.label(semibold(&title, 15.0));
+            match lead {
+                Some(f) => {
+                    ui.label(muted_text(format!("for {}", format_duration(now - f.since_s)), 12.5));
+                }
+                // Nothing to report: one quiet row.
+                None => {
+                    ui.label(muted_text(&score, 12.5)).on_hover_text(
+                        "Watching for VT/VF, no heartbeat, arterial pulse loss and very fast rates.",
+                    );
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if emphasize
+                    && Btn::secondary("Acknowledge")
+                        .icon(Icon::Check)
+                        .size(Size::Sm)
+                        .show(ui)
+                        .on_hover_text("Mark these findings as seen. A new or worse finding shows again.")
+                        .clicked()
+                {
+                    ack = true;
+                }
+                if acknowledged && status.level != Level::Ok {
+                    ui.label(muted_text("Acknowledged", 12.0));
+                }
+                tag(ui, "Shadow mode").on_hover_text(
+                    "Experimental and not validated on pigs. Findings are shown and saved to the \
+                     timeline but never sounded. Rely on the monitor's own alarms.",
+                );
+            });
+        });
+        let Some(f) = lead else {
+            return;
+        };
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(secondary(&f.detail, 13.0)).wrap());
+        if status.findings.len() > 1 {
+            ui.add_space(4.0);
+        }
+        for f in status.findings.iter().skip(1) {
+            ui.horizontal(|ui| {
+                ui.set_height(22.0);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                dot(ui, if f.level == Level::Alarm { danger() } else { warn() }, 3.0);
+                ui.label(semibold(f.condition.title(), 12.5));
+                ui.label(muted_text(format!("for {}", format_duration(now - f.since_s)), 12.0));
+            });
+        }
+        ui.add_space(8.0);
+        ui.label(muted_text(score, 11.5));
+    });
+    ack
 }
 
 /// Decoded HL7 readings as a grid of tiles.
@@ -638,6 +776,8 @@ pub(super) fn rows_from_events(events: &[Event], lifecycle: bool) -> Vec<Row> {
     let mut rows: Vec<Row> = timeline_rows(events)
         .into_iter()
         .filter(|(_, e)| lifecycle || !LIFECYCLE_KINDS.contains(&e.kind.as_str()))
+        // A rhythm finding ending is bookkeeping next to it starting.
+        .filter(|(_, e)| lifecycle || !(e.kind == "rhythm" && e.data["change"] == "cleared"))
         .map(|(at, e)| {
             let friendly = match e.kind.as_str() {
                 "audio_closed" => "Audio saved",
@@ -668,6 +808,11 @@ pub(super) fn rows_from_events(events: &[Event], lifecycle: bool) -> Vec<Row> {
                 "marker" => accent(),
                 "audio_closed" | "photo" | "video_closed" => live(),
                 "audio_error" | "video_error" | "disconnect" => warn(),
+                "rhythm" => match e.data["level"].as_str() {
+                    Some("alarm") => danger(),
+                    Some("watch") => warn(),
+                    _ => muted(),
+                },
                 _ => muted(),
             };
             let mut body = note

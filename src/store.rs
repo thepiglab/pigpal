@@ -304,6 +304,7 @@ pub const TIMELINE_KINDS: &[&str] = &[
     "video_error",
     "connection",
     "disconnect",
+    "rhythm",
 ];
 /// Scan journals for review. Unlike [`recent_events`], timeline events are kept
 /// for the whole session, so early markers are not crowded out by the high-rate
@@ -333,7 +334,10 @@ pub fn review_events(dir: &Path, max_messages: usize) -> Result<ReviewEvents> {
             }
             // Serialized field order puts `kind` before `data`, and any quote inside
             // user text is escaped, so this substring test cannot misfire on notes.
-            if line.contains("\"kind\":\"wire\"") || line.contains("\"kind\":\"binary_record\"") {
+            if line.contains("\"kind\":\"wire\"")
+                || line.contains("\"kind\":\"binary_record\"")
+                || line.contains("\"kind\":\"rhythm_window\"")
+            {
                 continue;
             }
             let event: Event = serde_json::from_str(&line)

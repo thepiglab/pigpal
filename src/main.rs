@@ -33,6 +33,12 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if let Some(path) = value("--rhythm-replay") {
+        let capture = pigpal::replay::Capture::load(&PathBuf::from(path))?;
+        let report = pigpal::rhythm::replay(&capture)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     if let Some(path) = value("--inspect-waveline") {
         let path = PathBuf::from(path);
         let inspection = if path.is_dir() {

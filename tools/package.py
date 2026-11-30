@@ -33,6 +33,7 @@ if platform.system()=='Darwin':
     shutil.copytree(ROOT/'docs',resources/'docs',dirs_exist_ok=True)
     shutil.copy2(ROOT/'assets/fonts/LICENSE.txt',resources/'Inter-LICENSE.txt')
     shutil.copy2(ROOT/'third_party/cpal/LICENSE',resources/'CPAL-LICENSE.txt')
+    shutil.copy2(ROOT/'third_party/ecgnet-rt/LICENSE',resources/'ECGNET-LICENSE.txt')
     info={'CFBundleName':'Pig Pal','CFBundleDisplayName':'Pig Pal','CFBundleIdentifier':'org.research.pigpal.desktop',
           'CFBundleExecutable':'pigpal','CFBundleVersion':version,'CFBundleShortVersionString':version,
           'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'15.0','NSHighResolutionCapable':True,
@@ -67,5 +68,6 @@ else:
     shutil.copytree(ROOT/'docs',dest/'docs',dirs_exist_ok=True)
     shutil.copy2(ROOT/'assets/fonts/LICENSE.txt',dest/'Inter-LICENSE.txt')
     shutil.copy2(ROOT/'third_party/cpal/LICENSE',dest/'CPAL-LICENSE.txt')
+    shutil.copy2(ROOT/'third_party/ecgnet-rt/LICENSE',dest/'ECGNET-LICENSE.txt')
     shutil.make_archive(str(dist/f'PigPal-{version}-{platform.system().lower()}-{arch}'),'zip',dest)
     print(dest)

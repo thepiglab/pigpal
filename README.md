@@ -14,6 +14,10 @@ and saves the complete incoming stream alongside timestamped CSVs.
   minimized or unfocused.
 - **Waveline view:** a live layout modeled on the device screen, plus replay of
   any saved session with notes and markers on the timeline.
+- **Rhythm watch (experimental, shadow mode):** flags possible VT/VF, no
+  heartbeat, arterial pulse loss and very fast rates from the Waveline stream.
+  Findings are shown and saved to the timeline, never sounded; not validated
+  on pigs. See [Rhythm watch](docs/USAGE.md#rhythm-watch-experimental).
 - **Local and offline:** data stays on the laptop; transcription runs offline.
 
 ## Download

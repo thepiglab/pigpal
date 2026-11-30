@@ -178,6 +178,8 @@ pub struct Desktop {
     job: Option<Receiver<Update>>,
     note: String,
     note_anchor: Option<String>,
+    /// `Recorder::rhythm_raised` at the last acknowledgement.
+    rhythm_acked: u64,
     note_opened_at: f64,
     devices: Vec<String>,
     device_scan: Option<Receiver<std::result::Result<Vec<String>, String>>>,
@@ -229,6 +231,7 @@ impl Desktop {
             job: None,
             note: String::new(),
             note_anchor: None,
+            rhythm_acked: 0,
             note_opened_at: 0.0,
             devices: vec![],
             device_scan: None,
@@ -353,6 +356,7 @@ impl Desktop {
             self.waveform.clear();
             self.authorized = false;
             self.note_anchor = None;
+            self.rhythm_acked = 0;
             self.toast("Recording started");
             self.refresh();
         }

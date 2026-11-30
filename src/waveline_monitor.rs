@@ -200,6 +200,7 @@ fn show_mode(
         "WAITING FOR MONITOR DATA"
     };
     if replay.is_none() {
+        let mut wrapped_utc = receipt_utc;
         ui.horizontal(|ui| {
             crate::theme::chip(
                 ui,
@@ -219,15 +220,25 @@ fn show_mode(
                     12.0,
                 ));
             }
-            if let Some(utc) = receipt_utc {
+            // The full receipt timestamp stays visible: right-aligned when it
+            // fits beside the age, otherwise on its own line below.
+            if let Some(utc) = receipt_utc.filter(|_| ui.available_width() > 300.0) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         crate::theme::mono(format!("Received UTC: {utc}"), 11.0)
                             .color(crate::theme::muted()),
                     );
                 });
+                wrapped_utc = None;
             }
         });
+        if let Some(utc) = wrapped_utc {
+            ui.add_space(4.0);
+            ui.label(
+                crate::theme::mono(format!("Received UTC: {utc}"), 11.0)
+                    .color(crate::theme::muted()),
+            );
+        }
         ui.add_space(8.0);
     }
     // Keep the reference aspect ratio at every window size and Retina density.

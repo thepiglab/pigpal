@@ -161,6 +161,18 @@ impl Desktop {
         let binary =
             !rec.source().hl7 && !matches!(rec.source().mode, Source::Demo | Source::Notes);
         if binary {
+            let rec = self.recorder.as_ref().unwrap();
+            if let Some(status) = rec.rhythm.as_ref().map(|w| w.status()) {
+                let acked = rec.rhythm_raised == self.rhythm_acked;
+                let raised = rec.rhythm_raised;
+                if parts::rhythm_strip(ui, &status, now, acked) {
+                    let r = self.recorder.as_mut().unwrap().rhythm_acknowledge();
+                    if self.report(r).is_some() {
+                        self.rhythm_acked = raised;
+                    }
+                }
+                ui.add_space(16.0);
+            }
             tabs(
                 ui,
                 &mut self.monitor_view,

@@ -40,6 +40,11 @@ pub struct Recorder {
     pub last_binary_received_utc: Option<chrono::DateTime<chrono::Utc>>,
     pub mic: Option<Microphone>,
     pub video: Option<crate::media::Video>,
+    /// Experimental VT/VF and asystole watch on Waveline records (shadow mode).
+    pub rhythm: Option<crate::rhythm::RhythmWatch>,
+    /// Counts findings that started or escalated, so the UI can tell whether
+    /// the current ones were acknowledged.
+    pub rhythm_raised: u64,
     wire: File,
     binary_csv: Option<crate::waveline::LiveCsv>,
     worker: Option<Worker>,
@@ -66,6 +71,13 @@ impl Recorder {
             .write(true)
             .open(journal.dir.join("wire.bin"))?;
         let worker = transport::start(profile.clone())?;
+        let (rhythm, rhythm_error) = match profile.hl7 {
+            true => (None, None),
+            false => match crate::rhythm::RhythmWatch::new() {
+                Ok(w) => (Some(w), None),
+                Err(e) => (None, Some(format!("Rhythm watch unavailable: {e:#}"))),
+            },
+        };
         let binary_csv = if profile.hl7 {
             None
         } else {
@@ -88,6 +100,8 @@ impl Recorder {
             last_binary_received_utc: None,
             mic: None,
             video: None,
+            rhythm,
+            rhythm_raised: 0,
             wire,
             binary_csv,
             worker: Some(worker),
@@ -101,6 +115,9 @@ impl Recorder {
             "start",
             json!({"source":rec.profile,"synthetic":rec.session.synthetic}),
         )?;
+        if let Some(detail) = rhythm_error {
+            rec.event("warning", json!({ "detail": detail }))?;
+        }
         rec.journal.sync()?;
         Ok(rec)
     }
@@ -115,6 +132,42 @@ impl Recorder {
         }
         self.events.push_back(event);
         Ok(id)
+    }
+    fn rhythm_change(&mut self, change: crate::rhythm::Change) -> Result<()> {
+        use crate::rhythm::Change;
+        let (state, condition, level, detail) = match &change {
+            Change::Started(f) => ("started", f.condition, Some(f.level), f.detail.as_str()),
+            Change::Escalated(f) => ("escalated", f.condition, Some(f.level), f.detail.as_str()),
+            Change::Cleared { condition, .. } => ("cleared", *condition, None, ""),
+        };
+        if level.is_some() {
+            self.rhythm_raised += 1;
+        }
+        let label = match state {
+            "cleared" => format!("Cleared: {}", condition.title()),
+            _ => condition.title().to_string(),
+        };
+        self.event(
+            "rhythm",
+            json!({"label":label,"detail":detail,"condition":condition,"level":level,"change":state,
+            "shadow_mode":true,"validated":false,"since_s":match &change {
+                Change::Started(f) | Change::Escalated(f) => f.since_s,
+                Change::Cleared { since_s, .. } => *since_s,
+            }}),
+        )?;
+        Ok(())
+    }
+    pub fn rhythm_acknowledge(&mut self) -> Result<()> {
+        let findings: Vec<_> = self
+            .rhythm
+            .as_ref()
+            .map(|w| w.status().findings)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.condition)
+            .collect();
+        self.event("rhythm_ack", json!({"conditions":findings}))?;
+        self.journal.sync()
     }
     pub fn source(&self) -> &SourceConfig {
         &self.profile
@@ -272,6 +325,18 @@ impl Recorder {
                                 "timestamp_basis":"transport_read_completion",
                             }),
                         )?;
+                        if let Some(update) = self
+                            .rhythm
+                            .as_mut()
+                            .map(|w| w.push(&record, received_elapsed_s))
+                        {
+                            for window in update.windows {
+                                self.event("rhythm_window", json!(window))?;
+                            }
+                            for change in update.changes {
+                                self.rhythm_change(change)?;
+                            }
+                        }
                         self.binary_latest = Some(record);
                     }
                 } else {
