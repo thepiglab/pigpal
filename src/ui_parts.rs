@@ -128,9 +128,9 @@ pub(super) fn recording_card(ui: &mut egui::Ui, rec: &Recorder) {
     let painter = ui.painter();
     painter.rect(
         rect,
-        10,
-        danger_soft(),
-        Stroke::new(1.0, danger().gamma_multiply(0.35)),
+        8,
+        raised(),
+        Stroke::new(1.0, line()),
         egui::StrokeKind::Inside,
     );
     let left = rect.left() + 12.0;
@@ -226,17 +226,6 @@ pub(super) fn link(ui: &mut egui::Ui, text_: &str) -> Response {
         painter.hline(r.x_range(), b + 2.0, Stroke::new(1.0, color));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub(super) fn note_box(ui: &mut egui::Ui, text_: &str) {
-    egui::Frame::new()
-        .fill(raised())
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(secondary(text_, 12.5)).wrap());
-        });
 }
 
 pub(super) fn status_line(ui: &mut egui::Ui, color: Color32, text_: &str) {
@@ -518,7 +507,7 @@ pub(super) fn rhythm_strip(
     }
     let title = match lead {
         Some(f) => f.condition.title().to_string(),
-        None if starting => "Rhythm watch starting".into(),
+        None if starting => "Rhythm watch".into(),
         None => "No rhythm concerns".into(),
     };
     let score = if let Some(left) = status.warmup_left_s {
@@ -527,9 +516,8 @@ pub(super) fn rhythm_strip(
         "VT/VF score paused: not enough ECG signal".into()
     } else {
         format!(
-            "VT/VF score {:.0}%  ·  alarm at {:.0}%",
-            status.smoothed_now.unwrap_or(0.0) * 100.0,
-            status.threshold_now * 100.0
+            "VT/VF score {:.0}%",
+            status.smoothed_now.unwrap_or(0.0) * 100.0
         )
     };
     let mut ack = false;
@@ -538,7 +526,10 @@ pub(super) fn rhythm_strip(
         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
-            chip(ui, level_label, tone);
+            chip(ui, level_label, tone).on_hover_text(
+                "Rhythm watch, shadow mode: experimental and not validated on pigs. \
+                 Findings are saved to the timeline but never sounded. Rely on the monitor's own alarms.",
+            );
             ui.label(semibold(&title, 15.0));
             match lead {
                 Some(f) => {
@@ -546,9 +537,11 @@ pub(super) fn rhythm_strip(
                 }
                 // Nothing to report: one quiet row.
                 None => {
-                    ui.label(muted_text(&score, 12.5)).on_hover_text(
-                        "Watching for VT/VF, no heartbeat, arterial pulse loss and very fast rates.",
-                    );
+                    ui.label(muted_text(&score, 12.5)).on_hover_text(format!(
+                        "Watching for VT/VF, no heartbeat, arterial pulse loss and very fast rates. \
+                         VT/VF alarm at {:.0}%.",
+                        status.threshold_now * 100.0
+                    ));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -566,10 +559,6 @@ pub(super) fn rhythm_strip(
                 if acknowledged && status.level != Level::Ok {
                     ui.label(muted_text("Acknowledged", 12.0));
                 }
-                tag(ui, "Shadow mode").on_hover_text(
-                    "Experimental and not validated on pigs. Findings are shown and saved to the \
-                     timeline but never sounded. Rely on the monitor's own alarms.",
-                );
             });
         });
         let Some(f) = lead else {
@@ -590,7 +579,8 @@ pub(super) fn rhythm_strip(
             });
         }
         ui.add_space(8.0);
-        ui.label(muted_text(score, 11.5));
+        ui.label(muted_text(score, 11.5))
+            .on_hover_text(format!("VT/VF alarm at {:.0}%", status.threshold_now * 100.0));
     });
     ack
 }
@@ -966,7 +956,9 @@ pub(super) fn timeline_list(
         if let Some(m) = meta {
             painter.galley(Pos2::new(rect.left() + text_x, y), m, muted());
         }
-        if replay && row.marker {
+        // Hover state of the whole row, buttons included, so the action
+        // doesn't vanish when the pointer reaches it.
+        if replay && row.marker && ui.rect_contains_pointer(rect) {
             let r = Rect::from_min_size(
                 Pos2::new(rect.right() - pad - action_w + 8.0, baseline - 4.5 - 14.0),
                 Vec2::new(action_w - 8.0, 28.0),

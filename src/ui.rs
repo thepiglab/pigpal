@@ -323,9 +323,7 @@ impl Desktop {
             let capture = crate::replay::Capture::load(&folder)?;
             let count = capture.frames.len();
             let _ = tx.send(Update::Replay(id, Box::new(capture), at));
-            Ok(format!(
-                "Replay ready · {count} raw records decoded · original files unchanged"
-            ))
+            Ok(format!("Replay ready · {count} records"))
         });
     }
     fn start(&mut self, resume: Option<Session>) {
@@ -593,7 +591,7 @@ impl Desktop {
                 // Primary action or the live recording card
                 if let Some(rec) = &self.recorder {
                     parts::recording_card(ui, rec);
-                } else if Btn::primary("New recording")
+                } else if Btn::secondary("New recording")
                     .icon(Icon::Plus)
                     .width(ui.available_width())
                     .enabled(self.job.is_none())
@@ -860,7 +858,11 @@ impl Desktop {
                 parts::dialog_heading(
                     ui,
                     "Monitor",
-                    "How Pig Pal receives data from the Waveline Pro. Locked while recording.",
+                    if self.recorder.is_some() {
+                        "Locked while recording."
+                    } else {
+                        ""
+                    },
                 );
                 ui.add_enabled_ui(self.recorder.is_none(), |ui| {
                     field_label(ui, "Input");
@@ -947,16 +949,9 @@ impl Desktop {
                         }
                     }
                 });
-                ui.add_space(12.0);
-                parts::note_box(ui, &source_summary(&self.settings.source));
-                ui.add_space(12.0);
-                ui.label(muted_text(
-                    "Tested setup: the monitor at 10.0.0.3 connects by TCP to this laptop at 10.0.0.2:12345 (software A.3.02). Pig Pal never probes or reconfigures the monitor.",
-                    12.0,
-                ));
             }
             SettingsTab::Audio => {
-                parts::dialog_heading(ui, "Audio", "Microphone used for recordings and the level meter. Audio always starts paused.");
+                parts::dialog_heading(ui, "Audio", "Audio always starts paused.");
                 ui.add_enabled_ui(
                     self.recorder.as_ref().is_none_or(|r| r.mic.is_none()),
                     |ui| {
@@ -1496,13 +1491,13 @@ fn source_summary(c: &SourceConfig) -> String {
     let decode = if c.hl7 {
         "HL7 v2 decoding"
     } else {
-        "Waveline binary decoding (experimental)"
+        "Waveline binary"
     };
     match c.mode {
         Source::Demo => "Generated measurements · no monitor connection".into(),
         Source::Notes => "No monitor · notes, audio and media only".into(),
         Source::TcpListen => format!(
-            "Listens on {}:{} for {} · {decode}",
+            "{}:{} from {} · {decode}",
             c.bind,
             c.port,
             if c.allow_any_peer {

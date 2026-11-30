@@ -822,7 +822,7 @@ pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(surface())
         .stroke(Stroke::new(1.0, line()))
-        .corner_radius(12)
+        .corner_radius(10)
         .inner_margin(Margin::same(20))
 }
 pub fn modal_frame() -> egui::Frame {

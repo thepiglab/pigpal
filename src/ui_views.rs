@@ -19,11 +19,7 @@ impl Desktop {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.label(semibold("New recording", 22.0));
-                ui.label(secondary(
-                    "Saves the raw monitor stream, decoded vitals and optional audio to this laptop.",
-                    13.5,
-                ));
-                ui.add_space(20.0);
+                ui.add_space(16.0);
                 card().inner_margin(Margin::same(24)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -32,7 +28,13 @@ impl Desktop {
                     text_field(ui, "new_subject", &mut self.subject, "e.g. Pig 7", None);
                     ui.add_space(8.0);
                     field_label(ui, "Session title");
-                    text_field(ui, "new_title", &mut self.title, "e.g. Baseline and intervention", None);
+                    text_field(
+                        ui,
+                        "new_title",
+                        &mut self.title,
+                        "e.g. Baseline and intervention",
+                        None,
+                    );
                     ui.add_space(8.0);
                     field_label(ui, "Monitor");
                     let before = self.settings.source.mode;
@@ -51,12 +53,16 @@ impl Desktop {
                     ui.add_space(8.0);
                     field_label(ui, "Microphone");
                     self.microphone_select(ui, "new_mic", inner);
-                    ui.label(muted_text("Optional. It starts paused; turn it on during the recording.", 12.0));
                     ui.add_space(12.0);
                     let r = ui.available_rect_before_wrap();
-                    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, line()));
+                    ui.painter()
+                        .hline(r.x_range(), r.top(), Stroke::new(1.0, line()));
                     ui.add_space(16.0);
-                    checkbox(ui, &mut self.authorized, "I am authorized to record this session");
+                    checkbox(
+                        ui,
+                        &mut self.authorized,
+                        "I am authorized to record this session",
+                    );
                     ui.add_space(12.0);
                     let ready = self.authorized
                         && !self.subject.trim().is_empty()
@@ -67,7 +73,9 @@ impl Desktop {
                         .width(inner)
                         .enabled(ready)
                         .show(ui)
-                        .on_disabled_hover_text("Enter a subject and title, then confirm authorization")
+                        .on_disabled_hover_text(
+                            "Enter a subject and title, then confirm authorization",
+                        )
                         .clicked()
                     {
                         self.start(None);
@@ -234,7 +242,6 @@ impl Desktop {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             section_title(ui, "Markers", None);
-            ui.label(muted_text("Timestamped the moment you click.", 12.0));
             ui.add_space(12.0);
             let w = (ui.available_width() - 8.0) / 2.0;
             let mut clicked = None;
@@ -255,7 +262,7 @@ impl Desktop {
                     self.toast(format!("{label} marker saved"));
                 }
             }
-            if Btn::primary("Add note")
+            if Btn::secondary("Add note")
                 .icon(Icon::Note)
                 .width(ui.available_width())
                 .enabled(self.note_anchor.is_none())
@@ -324,24 +331,24 @@ impl Desktop {
                 .corner_radius(8)
                 .inner_margin(Margin::symmetric(8, 4))
                 .show(ui, |ui| self.waveform.show(ui, now, active, 52.0));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(muted_text(
-                    if active {
-                        status
-                    } else if !self.waveform.is_empty() {
-                        "Paused. Audio so far is saved."
-                    } else {
-                        "Starts only when you turn it on."
-                    },
-                    12.0,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let (true, Some(d)) = (active, db) {
-                        ui.label(mono(format!("{d:.0} dBFS"), 12.0).color(text_2()));
-                    }
+            let line = if active {
+                status
+            } else if !self.waveform.is_empty() {
+                "Paused"
+            } else {
+                ""
+            };
+            if !line.is_empty() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(muted_text(line, 12.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let (true, Some(d)) = (active, db) {
+                            ui.label(mono(format!("{d:.0} dBFS"), 12.0).color(text_2()));
+                        }
+                    });
                 });
-            });
+            }
             ui.add_space(12.0);
             let w = ui.available_width();
             toggle = if active {
@@ -351,7 +358,7 @@ impl Desktop {
                     .show(ui)
                     .clicked()
             } else {
-                Btn::primary("Turn on microphone")
+                Btn::secondary("Turn on microphone")
                     .icon(Icon::Mic)
                     .width(w)
                     .show(ui)
@@ -674,7 +681,6 @@ impl Desktop {
         match self.review_tab {
             ReviewTab::Timeline => {
                 ui.horizontal(|ui| {
-                    ui.label(muted_text("Newest first", 12.5));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         checkbox(ui, &mut self.timeline_all, "Show recording events");
                     });
